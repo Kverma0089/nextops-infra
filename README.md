@@ -121,3 +121,40 @@ ssh nextopsadmin@<PUBLIC_IP>
 - Use Azure Blob Storage role permissions such as Storage Blob Data Contributor for the Terraform backend.
 - Keep `.terraform/` and Terraform state files out of Git.
 - Rotate VM passwords periodically and update deployments through an environment variable or secure pipeline secret.
+
+## Azure DevOps Pipeline
+
+The manual pipeline in [azure-pipelines.yml](azure-pipelines.yml) accepts:
+
+- `environment`: `dev`, `qa`, or `prod`
+- `action`: `plan` or `apply`
+- `azureServiceConnection`: the Azure Resource Manager service connection name
+
+The pipeline runs:
+
+- Terraform formatting and validation
+- tfsec
+- Checkov
+- Terrascan
+- Trivy
+- TFLint
+- KICS
+- Conftest policy-as-code against `terraform show -json`
+- Terraform init and plan
+- Terraform apply from the saved plan
+
+Before running the pipeline:
+
+1. Create an Azure DevOps ARM service connection named `azure-nextops`, or select its name when starting the pipeline.
+2. Create Azure DevOps environments named `nextops-dev`, `nextops-qa`, and `nextops-prod`.
+3. Optionally add approvals/checks to the Azure DevOps environment used for apply.
+4. Store `TF_VAR_ADMIN_PASSWORDS` as a secret variable or environment variable group. The JSON value must use the VM name as the key.
+5. Grant the service principal `Storage Blob Data Contributor` on `nextopsstg89` or an approved Azure backend role.
+
+Example secret value:
+
+```json
+{"vm-nextops-dev-01":"Use-A-Strong-Password"}
+```
+
+Security scan results are published as build artifacts. Critical or high findings block the scan stage where supported by the scanner; Conftest also blocks unsafe plan changes.

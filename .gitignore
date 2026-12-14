@@ -5,4 +5,5 @@ crash.log
 crash.*.log
 *.tfvars.backup
 .terraform.tfstate.lock.info
+security-results/
 

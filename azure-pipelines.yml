@@ -1,0 +1,144 @@
+name: nextops-iac-$(Date:yyyyMMdd)-$(Rev:r)
+
+trigger: none
+pr: none
+
+parameters:
+  - name: environment
+    displayName: Environment
+    type: string
+    default: dev
+    values:
+      - dev
+      - qa
+      - prod
+  - name: action
+    displayName: Deployment action
+    type: string
+    default: plan
+    values:
+      - plan
+      - apply
+  - name: azureServiceConnection
+    displayName: Azure service connection
+    type: string
+    default: azure-nextops
+
+variables:
+  terraformVersion: '1.9.8'
+  terraformWorkingDirectory: 'environments/${{ parameters.environment }}'
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: SecurityScans
+    displayName: Terraform security scans
+    jobs:
+      - job: Scan
+        displayName: Install and run IaC security tools
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: TerraformInstaller@1
+            displayName: Install Terraform
+            inputs:
+              terraformVersion: $(terraformVersion)
+
+          - bash: |
+              chmod +x scripts/install-iac-tools.sh scripts/run-iac-scans.sh
+              scripts/install-iac-tools.sh
+            displayName: Install IaC security tools
+
+          - bash: |
+              scripts/run-iac-scans.sh "$(terraformWorkingDirectory)" "$(Build.ArtifactStagingDirectory)/security-results"
+            displayName: Run tfsec, Checkov, Terrascan, Trivy, TFLint, and KICS
+
+          - task: PublishBuildArtifacts@1
+            condition: always()
+            displayName: Publish security results
+            inputs:
+              PathtoPublish: $(Build.ArtifactStagingDirectory)/security-results
+              ArtifactName: security-results
+
+  - stage: TerraformPlan
+    displayName: Terraform init and plan
+    dependsOn: SecurityScans
+    jobs:
+      - job: Plan
+        displayName: Initialize and create plan
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: TerraformInstaller@1
+            displayName: Install Terraform
+            inputs:
+              terraformVersion: $(terraformVersion)
+
+          - task: AzureCLI@2
+            displayName: Terraform init and plan
+            env:
+              TF_VAR_admin_passwords: $(TF_VAR_ADMIN_PASSWORDS)
+            inputs:
+              azureSubscription: ${{ parameters.azureServiceConnection }}
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                cd "$(terraformWorkingDirectory)"
+                terraform init -reconfigure -input=false
+                terraform validate
+                terraform fmt -check -recursive
+                terraform plan -input=false -out="$(Agent.TempDirectory)/terraform.tfplan"
+                terraform show -json "$(Agent.TempDirectory)/terraform.tfplan" > "$(Agent.TempDirectory)/terraform-plan.json"
+                cp "$(Agent.TempDirectory)/terraform.tfplan" "$(Build.ArtifactStagingDirectory)/terraform.tfplan"
+                cp "$(Agent.TempDirectory)/terraform-plan.json" "$(Build.ArtifactStagingDirectory)/terraform-plan.json"
+
+          - bash: |
+              curl -sSfL https://raw.githubusercontent.com/open-policy-agent/conftest/main/install.sh | bash -s -- -b /usr/local/bin
+              conftest test "$(Build.ArtifactStagingDirectory)/terraform-plan.json" --policy policies/terraform
+            displayName: Evaluate Terraform plan with Conftest
+
+          - task: PublishBuildArtifacts@1
+            displayName: Publish Terraform plan
+            inputs:
+              PathtoPublish: $(Build.ArtifactStagingDirectory)
+              ArtifactName: terraform-plan-${{ parameters.environment }}
+
+  - stage: TerraformApply
+    displayName: Terraform apply
+    dependsOn: TerraformPlan
+    condition: and(succeeded(), eq('${{ parameters.action }}', 'apply'))
+    jobs:
+      - deployment: Apply
+        displayName: Apply to ${{ parameters.environment }}
+        environment: nextops-${{ parameters.environment }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: TerraformInstaller@1
+                  displayName: Install Terraform
+                  inputs:
+                    terraformVersion: $(terraformVersion)
+
+                - download: current
+                  artifact: terraform-plan-${{ parameters.environment }}
+
+                - task: AzureCLI@2
+                  displayName: Terraform apply
+                  env:
+                    TF_VAR_admin_passwords: $(TF_VAR_ADMIN_PASSWORDS)
+                  inputs:
+                    azureSubscription: ${{ parameters.azureServiceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      cd "$(terraformWorkingDirectory)"
+                      terraform init -reconfigure -input=false
+                      terraform apply -input=false -auto-approve "$(Pipeline.Workspace)/terraform-plan-${{ parameters.environment }}/terraform.tfplan"
