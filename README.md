@@ -1,6 +1,14 @@
 # NextOps Azure Infrastructure
 
-Terraform configuration to provision Azure infrastructure for dev, QA, and prod environments.
+Reusable Terraform configuration for Azure infrastructure automation across dev, QA, and prod environments. The project uses environment-specific variables and a separate remote state container for each environment.
+
+## Purpose
+
+- Create Azure resource groups consistently
+- Provision virtual networks and subnets
+- Deploy Linux virtual machines
+- Configure public IP addresses and SSH network security rules
+- Maintain isolated Terraform state for dev, QA, and prod
 
 ## Resources
 
@@ -43,6 +51,16 @@ az login
 az account set --subscription "<subscription-name-or-id>"
 ```
 
+Confirm that the Azure identity can read and write blobs in `nextopsstg89`:
+
+```powershell
+az storage container list `
+  --auth-mode login `
+  --account-name nextopsstg89 `
+  --query "[].name" `
+  --output table
+```
+
 ## VM Password
 
 VM passwords are not stored in `terraform.tfvars`. Set the password through an environment variable before `terraform plan` or `terraform apply`.
@@ -76,6 +94,20 @@ terraform apply
 
 Replace `dev` with `qa` or `prod` for the corresponding environment. Deploy and verify each environment in the order dev, QA, then prod.
 
+Before applying infrastructure:
+
+1. Confirm Azure CLI authentication and the active subscription.
+2. Set the VM password using `TF_VAR_admin_passwords`.
+3. Confirm `admin_source_cidr` contains the current trusted public IP.
+4. Run `terraform plan` and review every proposed resource.
+5. Run `terraform apply` only after the plan is expected.
+
+Example dev password setup:
+
+```powershell
+$env:TF_VAR_admin_passwords='{"vm-nextops-dev-01":"Use-A-Strong-Password"}'
+```
+
 ## Connect to the VM
 
 ```powershell
@@ -88,3 +120,4 @@ ssh nextopsadmin@<PUBLIC_IP>
 - Restrict SSH to known public IP addresses.
 - Use Azure Blob Storage role permissions such as Storage Blob Data Contributor for the Terraform backend.
 - Keep `.terraform/` and Terraform state files out of Git.
+- Rotate VM passwords periodically and update deployments through an environment variable or secure pipeline secret.
