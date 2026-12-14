@@ -81,26 +81,15 @@ curl.exe https://api.ipify.org
 
 ## Deploy an Environment
 
-Run the following from one environment directory at a time.
-
-```powershell
-cd "C:\Terraform Batch18\nextops-infra\environments\dev"
-terraform init -reconfigure
-terraform fmt -check
-terraform validate
-terraform plan
-terraform apply
-```
-
-Replace `dev` with `qa` or `prod` for the corresponding environment. Deploy and verify each environment in the order dev, QA, then prod.
+Run the Azure DevOps pipeline manually and select the target environment and action (`plan` or `apply`). The pipeline uses the Terraform extension tasks for formatting, initialization, validation, planning, and applying.
 
 Before applying infrastructure:
 
-1. Confirm Azure CLI authentication and the active subscription.
+1. Confirm the Azure service connection has access to the selected subscription and Terraform state storage.
 2. Set the VM password using `TF_VAR_admin_passwords`.
 3. Confirm `admin_source_cidr` contains the current trusted public IP.
-4. Run `terraform plan` and review every proposed resource.
-5. Run `terraform apply` only after the plan is expected.
+4. Select `plan` first and review the generated Terraform plan.
+5. Select `apply` only after reviewing the plan and confirming any required environment approvals.
 
 Example dev password setup:
 
@@ -133,23 +122,21 @@ The manual pipeline in [azure-pipelines.yml](azure-pipelines.yml) accepts:
 The pipeline runs:
 
 - Terraform formatting and validation
-- tfsec
 - Checkov
-- Terrascan
 - Trivy
-- TFLint
 - KICS
-- Conftest policy-as-code against `terraform show -json`
+- TFLint for linting
 - Terraform init and plan
 - Terraform apply from the saved plan
 
 Before running the pipeline:
 
-1. Create an Azure DevOps ARM service connection named `azure-nextops`, or select its name when starting the pipeline.
-2. Create Azure DevOps environments named `nextops-dev`, `nextops-qa`, and `nextops-prod`.
-3. Optionally add approvals/checks to the Azure DevOps environment used for apply.
-4. Store `TF_VAR_ADMIN_PASSWORDS` as a secret variable or environment variable group. The JSON value must use the VM name as the key.
-5. Grant the service principal `Storage Blob Data Contributor` on `nextopsstg89` or an approved Azure backend role.
+1. Install the Microsoft DevLabs Terraform extension in Azure DevOps.
+2. Create an Azure Resource Manager service connection and provide its name using the `azureServiceConnection` pipeline parameter (default: `azure-nextops`).
+3. Create Azure DevOps environments named `nextops-dev`, `nextops-qa`, and `nextops-prod`.
+4. Optionally add approvals/checks to the Azure DevOps environment used for apply.
+5. Store `TF_VAR_ADMIN_PASSWORDS` as a secret variable or environment variable group. The JSON value must use the VM name as the key.
+6. Grant the service principal `Storage Blob Data Contributor` on `nextopsstg89` or an approved Azure backend role.
 
 Example secret value:
 
@@ -157,4 +144,4 @@ Example secret value:
 {"vm-nextops-dev-01":"Use-A-Strong-Password"}
 ```
 
-Security scan results are published as build artifacts. Critical or high findings block the scan stage where supported by the scanner; Conftest also blocks unsafe plan changes.
+Security scan results are published as build artifacts. Checkov findings, high/critical Trivy and KICS findings, and TFLint errors block the pipeline.

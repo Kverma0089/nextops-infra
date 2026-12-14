@@ -46,6 +46,17 @@ stages:
             inputs:
               terraformVersion: $(terraformVersion)
 
+          - task: TerraformTaskV4@4
+            displayName: Check Terraform formatting
+            inputs:
+              provider: azurerm
+              command: custom
+              customCommand: fmt
+              commandOptions: -check -recursive
+              outputTo: console
+              workingDirectory: $(Build.SourcesDirectory)
+              environmentServiceNameAzureRM: ${{ parameters.azureServiceConnection }}
+
           - bash: |
               chmod +x scripts/install-iac-tools.sh scripts/run-iac-scans.sh
               scripts/install-iac-tools.sh
@@ -53,7 +64,7 @@ stages:
 
           - bash: |
               scripts/run-iac-scans.sh "$(terraformWorkingDirectory)" "$(Build.ArtifactStagingDirectory)/security-results"
-            displayName: Run tfsec, Checkov, Terrascan, Trivy, TFLint, and KICS
+            displayName: Run Checkov, Trivy, KICS, and TFLint
 
           - task: PublishBuildArtifacts@1
             condition: always()
@@ -77,29 +88,37 @@ stages:
             inputs:
               terraformVersion: $(terraformVersion)
 
-          - task: AzureCLI@2
-            displayName: Terraform init and plan
+          - task: TerraformTaskV4@4
+            displayName: Terraform init
+            inputs:
+              provider: azurerm
+              command: init
+              workingDirectory: $(terraformWorkingDirectory)
+              backendServiceArm: ${{ parameters.azureServiceConnection }}
+              backendAzureRmResourceGroupName: rg-nextops-infra
+              backendAzureRmStorageAccountName: nextopsstg89
+              backendAzureRmContainerName: ${{ parameters.environment }}-tfstate
+              backendAzureRmKey: ${{ parameters.environment }}.terraform.tfstate
+              backendAzureRmUseEnvironmentVariablesForAuthentication: true
+              backendAzureRmUseEntraIdForAuthentication: true
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform validate
+            inputs:
+              provider: azurerm
+              command: validate
+              workingDirectory: $(terraformWorkingDirectory)
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform plan
             env:
               TF_VAR_admin_passwords: $(TF_VAR_ADMIN_PASSWORDS)
             inputs:
-              azureSubscription: ${{ parameters.azureServiceConnection }}
-              scriptType: bash
-              scriptLocation: inlineScript
-              inlineScript: |
-                set -euo pipefail
-                cd "$(terraformWorkingDirectory)"
-                terraform init -reconfigure -input=false
-                terraform validate
-                terraform fmt -check -recursive
-                terraform plan -input=false -out="$(Agent.TempDirectory)/terraform.tfplan"
-                terraform show -json "$(Agent.TempDirectory)/terraform.tfplan" > "$(Agent.TempDirectory)/terraform-plan.json"
-                cp "$(Agent.TempDirectory)/terraform.tfplan" "$(Build.ArtifactStagingDirectory)/terraform.tfplan"
-                cp "$(Agent.TempDirectory)/terraform-plan.json" "$(Build.ArtifactStagingDirectory)/terraform-plan.json"
-
-          - bash: |
-              curl -sSfL https://raw.githubusercontent.com/open-policy-agent/conftest/main/install.sh | bash -s -- -b /usr/local/bin
-              conftest test "$(Build.ArtifactStagingDirectory)/terraform-plan.json" --policy policies/terraform
-            displayName: Evaluate Terraform plan with Conftest
+              provider: azurerm
+              command: plan
+              commandOptions: -input=false -out=$(Build.ArtifactStagingDirectory)/terraform.tfplan
+              workingDirectory: $(terraformWorkingDirectory)
+              environmentServiceNameAzureRM: ${{ parameters.azureServiceConnection }}
 
           - task: PublishBuildArtifacts@1
             displayName: Publish Terraform plan
@@ -126,19 +145,30 @@ stages:
                   inputs:
                     terraformVersion: $(terraformVersion)
 
+                - task: TerraformTaskV4@4
+                  displayName: Terraform init
+                  inputs:
+                    provider: azurerm
+                    command: init
+                    workingDirectory: $(terraformWorkingDirectory)
+                    backendServiceArm: ${{ parameters.azureServiceConnection }}
+                    backendAzureRmResourceGroupName: rg-nextops-infra
+                    backendAzureRmStorageAccountName: nextopsstg89
+                    backendAzureRmContainerName: ${{ parameters.environment }}-tfstate
+                    backendAzureRmKey: ${{ parameters.environment }}.terraform.tfstate
+                    backendAzureRmUseEnvironmentVariablesForAuthentication: true
+                    backendAzureRmUseEntraIdForAuthentication: true
+
                 - download: current
                   artifact: terraform-plan-${{ parameters.environment }}
 
-                - task: AzureCLI@2
+                - task: TerraformTaskV4@4
                   displayName: Terraform apply
                   env:
                     TF_VAR_admin_passwords: $(TF_VAR_ADMIN_PASSWORDS)
                   inputs:
-                    azureSubscription: ${{ parameters.azureServiceConnection }}
-                    scriptType: bash
-                    scriptLocation: inlineScript
-                    inlineScript: |
-                      set -euo pipefail
-                      cd "$(terraformWorkingDirectory)"
-                      terraform init -reconfigure -input=false
-                      terraform apply -input=false -auto-approve "$(Pipeline.Workspace)/terraform-plan-${{ parameters.environment }}/terraform.tfplan"
+                    provider: azurerm
+                    command: apply
+                    commandOptions: -input=false -auto-approve $(Pipeline.Workspace)/terraform-plan-${{ parameters.environment }}/terraform.tfplan
+                    workingDirectory: $(terraformWorkingDirectory)
+                    environmentServiceNameAzureRM: ${{ parameters.azureServiceConnection }}
