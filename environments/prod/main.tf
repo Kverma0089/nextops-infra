@@ -1,6 +1,3 @@
-variable "virtual_network_name" {
-  type = string
-}
 
 module "resource_group" {
   source = "../../modules/azurerm_resource_group"

@@ -7,14 +7,13 @@ terraform {
       version = "~> 4.0"
     }
   }
-
   backend "azurerm" {
-    resource_group_name  = "rg-nextops-infra"
+    resource_group_name  = "rg-terraform-state"
     storage_account_name = "nextopsstg89"
     container_name       = "dev-tfstate"
     key                  = "dev.terraform.tfstate"
-    use_azuread_auth     = true
   }
+
 }
 
 provider "azurerm" {
